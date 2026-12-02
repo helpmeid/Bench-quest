@@ -14,6 +14,7 @@ const storageKey = () => preferences.profile ? key + ':' + preferences.profile.t
 function accessoryCount(session, record) {
   return session.kind === 'easy' ? 0 : record?.plan === 2 ? 12 : 5;
 }
+const homeLoads = [30, 40, 50, 60, 80, 90, 100, 110];
 const ranks = ['Rookie', 'Iron', 'Steel', 'Titan', 'Legend'];
 const sessions = [];
 const dateAt = offset => new Date(2026, 11, 7 + offset);
@@ -29,7 +30,7 @@ for (let week = 0; week <= 22; week++) {
     if (day === 0 && [7, 15].includes(week)) {
       schedule(offset, 'Max check', null, 0, 0, 270, 'max');
     } else if ([6, 14, 22].includes(week)) {
-      schedule(offset, 'Easy bench', day ? 75 : 80, 2, 5, 120, 'easy');
+      schedule(offset, 'Easy bench', 60, 2, 5, 120, 'easy');
     } else {
       schedule(offset, day ? 'Volume bench' : 'Heavy bench', day ? 80 : 90, 3, day ? 8 : 5, day ? 150 : 210, day ? 'volume' : 'heavy');
     }
@@ -106,12 +107,12 @@ function steps(session, weight, upgraded) {
   return [
     ...Array(session.sets).fill(bench),
     ...(session.kind === 'easy' ? [] : [
-      ...Array(3).fill({name:'Rows', load:'Controlled weight', reps:'8–12', total:3, rest:90}),
-      ...Array(2).fill({name:'Triceps pushdowns', load:'Controlled weight', reps:'10–15', total:2, rest:90}),
+      ...Array(3).fill({name:'Barbell rows', load:'Start with the 30 lb bar', reps:'8–12', total:3, rest:90}),
+      ...Array(2).fill({name:'Close-grip push-ups', load:'Bodyweight · use the bench if needed', reps:'10–15', total:2, rest:90}),
       ...(upgraded ? [
-        ...Array(2).fill({name:'Dumbbell shoulder press', load:'Controlled weight', reps:'8–12', total:2, rest:120}),
-        ...Array(2).fill({name:'Lateral raises', load:'Controlled weight', reps:'12–15', total:2, rest:75}),
-        ...Array(3).fill({name:'Dumbbell curls', load:'Controlled weight', reps:'10–12 per arm', total:3, rest:90})
+        ...Array(2).fill({name:'Standing barbell overhead press', load:'30 lb if controlled · otherwise incline push-ups', reps:'8–12', total:2, rest:120}),
+        ...Array(2).fill({name:'Pull-ups', load:'Bodyweight · use foot assistance if needed', reps:'3–8', total:2, rest:75}),
+        ...Array(3).fill({name:'Barbell spider curls', load:'Start with the 30 lb bar · standing curls if the bench blocks the bar', reps:'8–12', total:3, rest:90})
       ] : [])
     ])
   ];
@@ -136,7 +137,9 @@ function training() {
 function strength(session, record) {
   const previous = sessions.filter(item => item.kind === session.kind && item.id < session.id && state.workouts[item.id]?.done).at(-1);
   const prior = previous && state.workouts[previous.id];
-  const weight = record?.weight ?? (prior && session.kind !== 'easy' ? prior.weight + (prior.advance ? 2.5 : 0) : session.weight);
+  const priorLoad = prior && (homeLoads.filter(load => load <= prior.weight).at(-1) ?? homeLoads[0]);
+  const nextLoad = homeLoads.find(load => load > priorLoad && load - priorLoad <= 10);
+  const weight = record?.weight ?? (prior && session.kind !== 'easy' ? (prior.advance && nextLoad ? nextLoad : priorLoad) : session.weight);
   const count = record?.count ?? 0;
   const upgraded = !record || record.plan === 2;
   const list = steps(session, weight, upgraded);
@@ -152,7 +155,7 @@ function strength(session, record) {
   $('exercise').innerHTML = '<div class="eyebrow">SET ' + set + ' OF ' + step.total + '</div><h2>' + step.name +
     '</h2><div class="load">' + step.load + '</div><p>' + step.reps + ' reps · Rest ' + format(step.rest) + ' after this set</p>' +
     (count < session.sets ? '<label>Bench weight (lb)<input id="weight" type="number" min="1" max="1500" step="any" inputmode="decimal" value="' + weight + '"></label>' : '') +
-    (count === 0 ? '<p>Warm up with the empty bar and a lighter set before logging your first work set.</p>' : '') +
+    (count === 0 ? '<p>Warm up with the empty 30 lb bar, then use a lighter load than your work sets. Home barbell loads: 30, 40, 50, 60, 80, 90, 100, or 110 lb.</p>' : '') +
     (count === session.sets - 1 && session.kind !== 'easy' ? '<label class="inline"><input id="advance" type="checkbox" style="width:22px;min-height:22px;margin:0"> All bench reps clean, with 2 reps left on the final set</label><br>' : '') +
     '';
   $('set-action').innerHTML = '<button id="log-set" class="primary wide">Log set · +10 XP</button>';
@@ -174,8 +177,8 @@ function maxCheck(session, record) {
   $('session-bar').value = record?.done ? 1 : 0;
   const first = session.id === '2027-01-25';
   $('exercise').innerHTML = '<h2>' + (record?.done ? record.weight + ' lb logged · +60 XP' : 'Test your bench') + '</h2><p>' +
-    (first ? 'Warm up with 45 × 10, 65 × 5, 85 × 3, then 100 × 1. Try 110 lb first. If it moves cleanly, try 115, then consider 120.' :
-      'Warm up in steps. Pick an opener you can lift cleanly based on your recent workouts. Increase in small jumps while reps stay clean.') +
+    (first ? 'Warm up with 30 × 10, 50 × 5, 80 × 3, and 100 × 1 if the earlier sets feel easy. Try 110 lb only if the 100 lb single feels controlled. At home, 110 lb is your heaviest available load. Track clean reps at 110 lb to gauge progress until you have more plates.' :
+      'Warm up in steps. Pick an opener you can lift cleanly based on your recent workouts. Increase only while reps stay clean. At home, 110 lb is the most you can load with your current plates.') +
     '</p><p>Use a spotter or properly set rack safeties. If recent sets have been a grind, move the test back. Log your heaviest clean single.</p>' +
     '<form id="max-form"><label>Best clean single (lb)<input name="max" type="number" min="1" max="1500" step="any" inputmode="decimal" required value="' + (record?.weight ?? '') +
     '"></label><button class="primary">' + (record?.done ? 'Update result' : 'Save max · +60 XP') + '</button></form>';
