@@ -1,5 +1,5 @@
 # Bench Quest
 
-A phone-first bench press tracker with a workout calendar, rest timer, XP, ranks, and saved progress.
+Phone-first bench training with Upper Body Quest, a circular rest timer, XP ranks, local profiles, and five Trackline color themes.
 
-Publish from `main` and `/(root)` in GitHub Pages. Then use Safari or Chrome to add the app to your phone's home screen.
+Open the GitHub Pages URL in Safari or Chrome and use Add to Home Screen. Progress is stored in the current browser. Export a backup from Progress before switching devices.

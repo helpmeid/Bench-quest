@@ -1,6 +1,19 @@
 'use strict';
 
 const key = 'bench-quest-progress-v1';
+const preferencesKey = 'bench-quest-preferences';
+const themes = {'lime':'Nitro Lime','red':'Redline','blue':'Electric Blue','purple':'Apex Purple','orange':'Sunset Orange'};
+const tabs = ['train', 'calendar', 'progress', 'updates'];
+let preferences = {theme:'lime', profile:'', vibration:true};
+try { Object.assign(preferences, JSON.parse(localStorage.getItem(preferencesKey))); } catch {}
+function savePreferences() {
+  try { localStorage.setItem(preferencesKey, JSON.stringify(preferences)); }
+  catch { notice = 'Settings could not save in this browser.'; }
+}
+const storageKey = () => preferences.profile ? key + ':' + preferences.profile.toLowerCase() : key;
+function accessoryCount(session, record) {
+  return session.kind === 'easy' ? 0 : record?.plan === 2 ? 12 : 5;
+}
 const ranks = ['Rookie', 'Iron', 'Steel', 'Titan', 'Legend'];
 const sessions = [];
 const dateAt = offset => new Date(2026, 11, 7 + offset);
@@ -34,27 +47,32 @@ function valid(snapshot) {
       return session && record && typeof record.done === 'boolean' &&
         typeof record.advance === 'boolean' && Number.isFinite(record.weight) &&
         record.weight > 0 && record.weight <= 1500 &&
-        Number.isInteger(record.count) && record.count >= 0 && record.count <= (session.kind === 'max' ? 1 : session.sets + (session.kind === 'easy' ? 0 : 5)) &&
-        (session.kind === 'max' ? record.done === (record.count === 1) : !record.done || record.count === session.sets + (session.kind === 'easy' ? 0 : 5));
+        Number.isInteger(record.count) && record.count >= 0 && record.count <= (session.kind === 'max' ? 1 : session.sets + accessoryCount(session, record)) &&
+        (session.kind === 'max' ? record.done === (record.count === 1) : !record.done || record.count === session.sets + accessoryCount(session, record));
     }) &&
     (snapshot.timer === null || snapshot.timer && Number.isFinite(snapshot.timer.end) &&
       Number.isFinite(snapshot.timer.remaining) && snapshot.timer.remaining >= 0);
 }
 function load() {
   try {
-    const stored = JSON.parse(localStorage.getItem(key));
+    const stored = JSON.parse(localStorage.getItem(storageKey()));
     if (valid(stored)) return stored;
   } catch { /* A fresh session can still run. */ }
   return blank();
 }
+let notice = '';
 let state = load();
+if (state.timer && !state.timer.end) {
+  state.timer = state.timer.remaining ? {end:Date.now() + state.timer.remaining * 1000, remaining:0, duration:state.timer.remaining} : null;
+  save();
+}
 let view = 'train';
 let selected = sessions.find(s => s.id >= dateId(new Date()) && !state.workouts[s.id]?.done)?.id ?? sessions.at(-1).id;
-let notice = '';
+
 const $ = id => document.getElementById(id);
 
 function save() {
-  try { localStorage.setItem(key, JSON.stringify(state)); }
+  try { localStorage.setItem(storageKey(), JSON.stringify(state)); }
   catch { notice = 'Progress could not save on this device. Export a backup from Progress.'; }
 }
 function rankInfo() {
@@ -63,6 +81,7 @@ function rankInfo() {
   return {xp, level, rank:ranks[Math.min(ranks.length - 1, Math.floor((level - 1) / 3))]};
 }
 function render() {
+  document.documentElement.dataset.theme = Object.hasOwn(themes, preferences.theme) ? preferences.theme : "lime";
   const {rank, level} = rankInfo();
   $('rank').textContent = rank + ' · Lv ' + level;
   $('main').replaceChildren($(view).content.cloneNode(true));
@@ -73,6 +92,7 @@ function render() {
   if (view === 'train') training();
   if (view === 'calendar') calendar();
   if (view === 'progress') progress();
+  if (view === 'settings') settings();
   if (notice) {
     const status = document.createElement('p');
     status.className = 'notice';
@@ -81,40 +101,31 @@ function render() {
     $('main').prepend(status);
   }
 }
-function steps(session, weight) {
+function steps(session, weight, upgraded) {
   const bench = {name:'Barbell bench press', load:weight + ' lb', reps:session.reps, total:session.sets, rest:session.rest};
   return [
     ...Array(session.sets).fill(bench),
     ...(session.kind === 'easy' ? [] : [
       ...Array(3).fill({name:'Rows', load:'Controlled weight', reps:'8–12', total:3, rest:90}),
-      ...Array(2).fill({name:'Triceps pushdowns', load:'Controlled weight', reps:'10–15', total:2, rest:90})
+      ...Array(2).fill({name:'Triceps pushdowns', load:'Controlled weight', reps:'10–15', total:2, rest:90}),
+      ...(upgraded ? [
+        ...Array(2).fill({name:'Dumbbell shoulder press', load:'Controlled weight', reps:'8–12', total:2, rest:120}),
+        ...Array(2).fill({name:'Lateral raises', load:'Controlled weight', reps:'12–15', total:2, rest:75}),
+        ...Array(3).fill({name:'Dumbbell curls', load:'Controlled weight', reps:'10–12 per arm', total:3, rest:90})
+      ] : [])
     ])
   ];
 }
 function startRest(seconds) {
-  state.timer = {end:Date.now() + seconds * 1000, remaining:0};
+  state.timer = {end:Date.now() + seconds * 1000, remaining:0, duration:seconds};
 }
 function training() {
   const session = sessions.find(s => s.id === selected);
   const record = state.workouts[selected];
   $('session-date').textContent = dateLabel(session.date);
-  $('session-title').textContent = session.title;
+  $('session-title').textContent = ['heavy','volume'].includes(session.kind) && (!record || record.plan === 2) ? 'Upper Body Quest' : session.title;
   if (session.kind === 'max') maxCheck(session, record);
   else strength(session, record);
-  $('timer-toggle').onclick = () => {
-    const timer = state.timer;
-    const seconds = remaining();
-    if (timer?.end && seconds > 0) state.timer = {end:0, remaining:seconds};
-    else startRest(seconds || session.rest);
-    save();
-    updateTimer();
-  };
-  $('timer-add').onclick = () => {
-    if (state.timer?.end && remaining() > 0) state.timer.end += 30000;
-    else state.timer = {end:0, remaining:remaining() + 30};
-    save();
-    updateTimer();
-  };
   $('timer-skip').onclick = () => {
     state.timer = null;
     save();
@@ -127,7 +138,8 @@ function strength(session, record) {
   const prior = previous && state.workouts[previous.id];
   const weight = record?.weight ?? (prior && session.kind !== 'easy' ? prior.weight + (prior.advance ? 2.5 : 0) : session.weight);
   const count = record?.count ?? 0;
-  const list = steps(session, weight);
+  const upgraded = !record || record.plan === 2;
+  const list = steps(session, weight, upgraded);
   const step = list[count];
   $('session-plan').textContent = weight + ' lb · ' + session.sets + ' × ' + session.reps + ' bench · ' + format(session.rest) + ' rest';
   $('session-bar').max = list.length;
@@ -142,12 +154,14 @@ function strength(session, record) {
     (count < session.sets ? '<label>Bench weight (lb)<input id="weight" type="number" min="1" max="1500" step="any" inputmode="decimal" value="' + weight + '"></label>' : '') +
     (count === 0 ? '<p>Warm up with the empty bar and a lighter set before logging your first work set.</p>' : '') +
     (count === session.sets - 1 && session.kind !== 'easy' ? '<label class="inline"><input id="advance" type="checkbox" style="width:22px;min-height:22px;margin:0"> All bench reps clean, with 2 reps left on the final set</label><br>' : '') +
-    '<button id="log-set" class="primary wide">Log set · +10 XP</button>';
+    '';
+  $('set-action').innerHTML = '<button id="log-set" class="primary wide">Log set · +10 XP</button>';
   $('log-set').onclick = () => {
+    if (remaining() > 0) return;
     const input = $('weight');
     if (input && (!input.value || !input.reportValidity())) return;
     const done = count + 1 === list.length;
-    state.workouts[selected] = {weight:input ? Number(input.value) : weight, count:count + 1, done,
+    state.workouts[selected] = {weight:input ? Number(input.value) : weight, count:count + 1, done, plan:upgraded ? 2 : 1,
       advance:$('advance')?.checked ?? record?.advance ?? false};
     if (!done) startRest(step.rest);
     else state.timer = null;
@@ -165,8 +179,20 @@ function maxCheck(session, record) {
     '</p><p>Use a spotter or properly set rack safeties. If recent sets have been a grind, move the test back. Log your heaviest clean single.</p>' +
     '<form id="max-form"><label>Best clean single (lb)<input name="max" type="number" min="1" max="1500" step="any" inputmode="decimal" required value="' + (record?.weight ?? '') +
     '"></label><button class="primary">' + (record?.done ? 'Update result' : 'Save max · +60 XP') + '</button></form>';
+  const attempt = document.createElement('button');
+  attempt.id = 'attempt';
+  attempt.className = 'primary wide';
+  attempt.textContent = 'Start attempt rest';
+  attempt.onclick = () => {
+    if (remaining() > 0) return;
+    startRest(session.rest);
+    save();
+    updateTimer();
+  };
+  $('set-action').append(attempt);
   $('max-form').onsubmit = event => {
     event.preventDefault();
+    if (remaining() > 0) return;
     state.workouts[selected] = {weight:Number(new FormData(event.target).get('max')), count:1, done:true, advance:false};
     save();
     render();
@@ -187,14 +213,18 @@ function updateTimer() {
   const finished = timer?.end && !seconds;
   if (finished && signaled !== timer.end) {
     signaled = timer.end;
-    navigator.vibrate?.([150, 80, 150]);
+    if (preferences.vibration) navigator.vibrate?.([150, 80, 150]);
   }
   if (!$('clock')) return;
   $('clock').textContent = format(seconds);
-  const status = running ? 'Rest in progress' : finished ? 'Rest complete · ready for your next set' : seconds ? 'Paused' : 'Starts when you log a set';
+  const status = running ? 'Rest in progress' : finished ? 'Rest complete · ready for your next set' : seconds ? 'Rest in progress' : 'Ready to lift';
   if ($('timer-status').textContent !== status) $('timer-status').textContent = status;
-  $('timer-toggle').textContent = running ? 'Pause' : seconds ? 'Resume' : 'Start rest';
-  $('timer-skip').disabled = !timer;
+  $('dial').style.setProperty('--sweep', (360 * Math.min(1, seconds / (timer?.duration || 210))) + 'deg');
+  $('dial').classList.toggle('resting', seconds > 0);
+  if ($('log-set')) $('log-set').disabled = seconds > 0;
+  if ($('attempt')) $('attempt').disabled = seconds > 0;
+  if ($('max-form')) $('max-form').querySelector('button').disabled = seconds > 0;
+  $('timer-skip').hidden = !seconds;
 }
 function calendar() {
   let month = '';
@@ -266,6 +296,47 @@ function progress() {
     render();
   };
 }
+function settings() {
+  for (const [value, label] of Object.entries(themes)) {
+    const button = document.createElement('button');
+    button.dataset.color = value;
+    button.textContent = label;
+    button.setAttribute('aria-pressed', String(document.documentElement.dataset.theme === value));
+    button.onclick = () => {
+      preferences.theme = value;
+      savePreferences();
+      render();
+      document.querySelector('[data-color="' + value + '"]').focus();
+    };
+    $('themes').append(button);
+  }
+  $('profile-status').textContent = preferences.profile ? 'Signed in as ' + preferences.profile : 'Using Guest progress';
+  $('signout').hidden = !preferences.profile;
+  $('signout').onclick = () => changeProfile('');
+  $('profile').onsubmit = event => {
+    event.preventDefault();
+    const name = String(new FormData(event.target).get('profile')).trim();
+    if (name) changeProfile(name);
+  };
+  $('vibration').checked = preferences.vibration;
+  $('vibration').onchange = event => {
+    preferences.vibration = event.target.checked;
+    savePreferences();
+    if (notice) render();
+  };
+}
+function changeProfile(name) {
+  if (name && !preferences.profile) {
+    try {
+      const target = key + ':' + name.toLowerCase();
+      if (!localStorage.getItem(target)) localStorage.setItem(target, JSON.stringify(state));
+    } catch { notice = 'Profile could not save in this browser.'; }
+  }
+  preferences.profile = name;
+  savePreferences();
+  state = load();
+  render();
+}
 function switchView(destination) {
   view = destination;
   render();
@@ -275,13 +346,36 @@ document.querySelector('nav').onclick = event => {
   const button = event.target.closest('[data-view]');
   if (button) switchView(button.dataset.view);
 };
+document.querySelector('[data-settings]').onclick = () => switchView('settings');
+let swipeStart;
+$('main').addEventListener('touchstart', event => {
+  swipeStart = null;
+  if (event.touches.length !== 1 || event.target.closest('button,input,label,select,a')) return;
+  const touch = event.touches[0];
+  if (touch.clientX < 24 || touch.clientX > innerWidth - 24) return;
+  swipeStart = {x:touch.clientX, y:touch.clientY};
+}, {passive:true});
+$('main').addEventListener('touchcancel', () => { swipeStart = null; });
+$('main').addEventListener('touchend', event => {
+  if (!swipeStart) return;
+  const touch = event.changedTouches[0];
+  const dx = touch.clientX - swipeStart.x;
+  const dy = touch.clientY - swipeStart.y;
+  swipeStart = null;
+  if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+  const index = tabs.indexOf(view);
+  if (index < 0) return;
+  const next = tabs[index + (dx < 0 ? 1 : -1)];
+  if (next) switchView(next);
+}, {passive:true});
 setInterval(updateTimer, 250);
 document.addEventListener('visibilitychange', updateTimer);
 window.addEventListener('storage', event => {
-  if (event.key === key) {
+  if (event.key === storageKey()) {
     state = load();
     render();
   }
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.warn);
 render();
+
