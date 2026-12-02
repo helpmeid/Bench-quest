@@ -14,7 +14,8 @@ const storageKey = () => preferences.profile ? key + ':' + preferences.profile.t
 function accessoryCount(session, record) {
   return session.kind === 'easy' ? 0 : record?.plan === 2 ? 12 : 5;
 }
-const homeLoads = [30, 40, 50, 60, 80, 90, 100, 110];
+const platesByLoad = {30:[],40:[5],50:[10],60:[10,5],80:[25],90:[25,5],100:[25,10],110:[25,10,5]};
+const homeLoads = Object.keys(platesByLoad).map(Number);
 const ranks = ['Rookie', 'Iron', 'Steel', 'Titan', 'Legend'];
 const sessions = [];
 const dateAt = offset => new Date(2026, 11, 7 + offset);
@@ -51,6 +52,7 @@ function valid(snapshot) {
         Number.isInteger(record.count) && record.count >= 0 && record.count <= (session.kind === 'max' ? 1 : session.sets + accessoryCount(session, record)) &&
         (session.kind === 'max' ? record.done === (record.count === 1) : !record.done || record.count === session.sets + accessoryCount(session, record));
     }) &&
+    (!snapshot.reward || Number.isSafeInteger(snapshot.reward.before) && snapshot.reward.before >= 0 && [10, 60].includes(snapshot.reward.earned)) &&
     (snapshot.timer === null || snapshot.timer && Number.isFinite(snapshot.timer.end) &&
       Number.isFinite(snapshot.timer.remaining) && snapshot.timer.remaining >= 0);
 }
@@ -83,6 +85,16 @@ function rankInfo() {
 }
 function render() {
   document.documentElement.dataset.theme = Object.hasOwn(themes, preferences.theme) ? preferences.theme : "lime";
+  document.body.classList.toggle('needs-profile', !preferences.profile);
+  if (!preferences.profile) {
+    $('main').replaceChildren($('onboarding').content.cloneNode(true));
+    $('signup').onsubmit = event => {
+      event.preventDefault();
+      const name = String(new FormData(event.target).get('name')).trim();
+      if (name) changeProfile(name);
+    };
+    return;
+  }
   const {rank, level} = rankInfo();
   $('rank').textContent = rank + ' · Lv ' + level;
   $('main').replaceChildren($(view).content.cloneNode(true));
@@ -94,6 +106,7 @@ function render() {
   if (view === 'calendar') calendar();
   if (view === 'progress') progress();
   if (view === 'settings') settings();
+  if (state.reward && !$('reward').open) openReward();
   if (notice) {
     const status = document.createElement('p');
     status.className = 'notice';
@@ -139,7 +152,8 @@ function strength(session, record) {
   const prior = previous && state.workouts[previous.id];
   const priorLoad = prior && (homeLoads.filter(load => load <= prior.weight).at(-1) ?? homeLoads[0]);
   const nextLoad = homeLoads.find(load => load > priorLoad && load - priorLoad <= 10);
-  const weight = record?.weight ?? (prior && session.kind !== 'easy' ? (prior.advance && nextLoad ? nextLoad : priorLoad) : session.weight);
+  const lockedLoad = prior && session.kind !== 'easy' ? (prior.advance && nextLoad ? nextLoad : priorLoad) : session.weight;
+  const weight = record?.done ? record.weight : homeLoads.filter(load => load <= (record?.weight ?? lockedLoad)).at(-1) ?? homeLoads[0];
   const count = record?.count ?? 0;
   const upgraded = !record || record.plan === 2;
   const list = steps(session, weight, upgraded);
@@ -151,23 +165,25 @@ function strength(session, record) {
     $('exercise').innerHTML = '<h2>Workout complete</h2><p>+' + (list.length * 10 + 50) + ' XP earned.</p>';
     return;
   }
+  const plates = platesByLoad[weight];
+  const setup = count < session.sets && plates ? '<p>' + (plates.length ? plates.join(' + ') + ' lb per side' : 'Empty 30 lb bar') + '</p>' : '';
   const set = list.slice(0, count + 1).filter(item => item === step).length;
   $('exercise').innerHTML = '<div class="eyebrow">SET ' + set + ' OF ' + step.total + '</div><h2>' + step.name +
     '</h2><div class="load">' + step.load + '</div><p>' + step.reps + ' reps · Rest ' + format(step.rest) + ' after this set</p>' +
-    (count < session.sets ? '<label>Bench weight (lb)<input id="weight" type="number" min="1" max="1500" step="any" inputmode="decimal" value="' + weight + '"></label>' : '') +
+    setup +
     (count === 0 ? '<p>Warm up with the empty 30 lb bar, then use a lighter load than your work sets. Home barbell loads: 30, 40, 50, 60, 80, 90, 100, or 110 lb.</p>' : '') +
     (count === session.sets - 1 && session.kind !== 'easy' ? '<label class="inline"><input id="advance" type="checkbox" style="width:22px;min-height:22px;margin:0"> All bench reps clean, with 2 reps left on the final set</label><br>' : '') +
     '';
   $('set-action').innerHTML = '<button id="log-set" class="primary wide">Log set · +10 XP</button>';
   $('log-set').onclick = () => {
-    if (remaining() > 0) return;
-    const input = $('weight');
-    if (input && (!input.value || !input.reportValidity())) return;
+    if (remaining() > 0 || state.reward) return;
+    const before = rankInfo().xp;
     const done = count + 1 === list.length;
-    state.workouts[selected] = {weight:input ? Number(input.value) : weight, count:count + 1, done, plan:upgraded ? 2 : 1,
+    state.workouts[selected] = {weight, count:count + 1, done, plan:upgraded ? 2 : 1,
       advance:$('advance')?.checked ?? record?.advance ?? false};
     if (!done) startRest(step.rest);
     else state.timer = null;
+    state.reward = {before, earned:done ? 60 : 10};
     save();
     render();
   };
@@ -179,9 +195,9 @@ function maxCheck(session, record) {
   $('exercise').innerHTML = '<h2>' + (record?.done ? record.weight + ' lb logged · +60 XP' : 'Test your bench') + '</h2><p>' +
     (first ? 'Warm up with 30 × 10, 50 × 5, 80 × 3, and 100 × 1 if the earlier sets feel easy. Try 110 lb only if the 100 lb single feels controlled. At home, 110 lb is your heaviest available load. Track clean reps at 110 lb to gauge progress until you have more plates.' :
       'Warm up in steps. Pick an opener you can lift cleanly based on your recent workouts. Increase only while reps stay clean. At home, 110 lb is the most you can load with your current plates.') +
-    '</p><p>Use a spotter or properly set rack safeties. If recent sets have been a grind, move the test back. Log your heaviest clean single.</p>' +
-    '<form id="max-form"><label>Best clean single (lb)<input name="max" type="number" min="1" max="1500" step="any" inputmode="decimal" required value="' + (record?.weight ?? '') +
-    '"></label><button class="primary">' + (record?.done ? 'Update result' : 'Save max · +60 XP') + '</button></form>';
+    '</p><p>Use a spotter or properly set rack safeties. If recent sets have been a grind, move the test back. Log your clean reps at 110 lb when you reach it.</p>' +
+    (record?.done ? (record.reps ? '<p>' + record.reps + ' clean reps at 110 lb.</p>' : '') :
+      '<form id="max-form"><label>Clean reps at 110 lb<input name="reps" type="number" min="1" max="30" inputmode="numeric" required></label><button class="primary">Log 110 lb check</button></form>');
   const attempt = document.createElement('button');
   attempt.id = 'attempt';
   attempt.className = 'primary wide';
@@ -193,10 +209,14 @@ function maxCheck(session, record) {
     updateTimer();
   };
   $('set-action').append(attempt);
+  if (!$('max-form')) return;
   $('max-form').onsubmit = event => {
     event.preventDefault();
-    if (remaining() > 0) return;
-    state.workouts[selected] = {weight:Number(new FormData(event.target).get('max')), count:1, done:true, advance:false};
+    if (remaining() > 0 || state.reward) return;
+    const before = rankInfo().xp;
+    const reps = Number(new FormData(event.target).get('reps'));
+    state.workouts[selected] = {weight:110, reps, count:1, done:true, advance:false};
+    state.reward = {before, earned:60};
     save();
     render();
   };
@@ -329,16 +349,87 @@ function settings() {
   };
 }
 function changeProfile(name) {
-  if (name && !preferences.profile) {
+  if (name && !preferences.profile && !preferences.guestMigrated) {
     try {
       const target = key + ':' + name.toLowerCase();
-      if (!localStorage.getItem(target)) localStorage.setItem(target, JSON.stringify(state));
+      if (!localStorage.getItem(target)) {
+        localStorage.setItem(target, JSON.stringify(state));
+        preferences.guestMigrated = true;
+      }
     } catch { notice = 'Profile could not save in this browser.'; }
   }
   preferences.profile = name;
   savePreferences();
   state = load();
+  view = name ? 'train' : 'settings';
   render();
+}
+function openReward() {
+  const dialog = $('reward');
+  const claim = $('claim');
+  const orbBox = $('orbs');
+  const title = $('reward-title');
+  const pending = state.reward;
+  const total = rankInfo().xp;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let holdId, collected = false;
+  const showXP = xp => {
+    const percent = Math.floor(xp % 150 * 100 / 150);
+    $('xp-percent').textContent = percent + '%';
+    $('xp-level').textContent = 'LEVEL ' + (1 + Math.floor(xp / 150));
+    $('xp-dial').style.setProperty('--sweep', (xp % 150 * 360 / 150) + 'deg');
+  };
+  title.textContent = 'SET COMPLETE';
+  $('xp-amount').textContent = '+' + pending.earned + ' XP';
+  claim.textContent = 'Hold to collect';
+  claim.disabled = false;
+  claim.classList.remove('holding');
+  orbBox.replaceChildren();
+  showXP(pending.before);
+  dialog.oncancel = event => event.preventDefault();
+  dialog.showModal();
+  const collect = () => {
+    if (collected) return;
+    collected = true;
+    claim.disabled = true;
+    claim.classList.remove('holding');
+    if (!reduced) {
+      const target = $('xp-dial').getBoundingClientRect();
+      const x = target.left + target.width / 2;
+      const y = target.top + target.height / 2;
+      for (let i = 0; i < 16; i++) {
+        const orb = document.createElement('span');
+        orb.className = 'xp-orb';
+        const startX = i % 2 ? innerWidth : 0;
+        const startY = innerHeight * ((i * 17 % 80) + 10) / 100;
+        orbBox.append(orb);
+        orb.animate([{transform:'translate(' + startX + 'px,' + startY + 'px)', opacity:1},
+          {transform:'translate(' + x + 'px,' + y + 'px) scale(.25)', opacity:.2}], {duration:550,delay:i*26,fill:'both',easing:'ease-in'});
+      }
+    }
+    const begin = performance.now();
+    const duration = reduced ? 1 : 950;
+    function animate(now) {
+      const fraction = Math.min(1, (now - begin) / duration);
+      showXP(pending.before + Math.floor((total - pending.before) * fraction));
+      if (fraction < 1) { requestAnimationFrame(animate); return; }
+      const levelUp = Math.floor(total / 150) > Math.floor(pending.before / 150);
+      title.textContent = levelUp ? 'LEVEL UP · ' + rankInfo().rank.toUpperCase() : 'XP COLLECTED';
+      if (levelUp && !reduced) $('xp-dial').animate([{scale:1},{scale:1.14},{scale:1}], {duration:550});
+      state.reward = null;
+      save();
+      setTimeout(() => { dialog.close(); render(); }, levelUp ? 1050 : 550);
+    }
+    requestAnimationFrame(animate);
+  };
+  const cancel = () => { clearTimeout(holdId); holdId = undefined; claim.classList.remove('holding'); };
+  const start = () => { if (holdId || collected) return; claim.classList.add('holding'); holdId = setTimeout(collect, 650); };
+  claim.onpointerdown = event => { if (event.button === 0) { claim.setPointerCapture(event.pointerId); start(); } };
+  claim.onpointerup = claim.onpointercancel = claim.onlostpointercapture = cancel;
+  claim.onkeydown = event => { if ([' ', 'Enter'].includes(event.key)) { event.preventDefault(); start(); } };
+  claim.onkeyup = event => { if ([' ', 'Enter'].includes(event.key)) { event.preventDefault(); cancel(); } };
+  claim.onblur = cancel;
+  claim.onclick = event => { if (event.detail === 0 && !holdId) collect(); };
 }
 function switchView(destination) {
   view = destination;
