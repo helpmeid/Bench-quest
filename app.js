@@ -120,6 +120,7 @@ function render() {
   if (view === 'train') training();
   if (view === 'calendar') calendar();
   if (view === 'progress') progress();
+  if ($('recovery')) updateRecovery();
   if (view === 'settings') settings();
   if (state.reward && !$('reward').open) openReward();
   if (notice) {
@@ -218,7 +219,7 @@ function strength(session, record) {
     if (isLocked(session) || remaining() > 0 || state.reward) return;
     const before = rankInfo().xp;
     const done = count + 1 === list.length;
-    state.workouts[session.id] = {weight, count:count + 1, done, plan:upgraded ? 2 : 1,
+    state.workouts[session.id] = {weight, count:count + 1, done, completedAt:done ? Date.now() : null, plan:upgraded ? 2 : 1,
       advance:$('advance')?.checked ?? record?.advance ?? false};
     if (!done) startRest(step.rest);
     else state.timer = null;
@@ -256,7 +257,7 @@ function maxCheck(session, record) {
     const before = rankInfo().xp;
     const weight = Number(new FormData(event.target).get('max'));
     if (!Number.isFinite(weight) || weight < 1 || weight > 1500) return;
-    state.workouts[session.id] = {weight, count:1, done:true, advance:false};
+    state.workouts[session.id] = {weight, count:1, done:true, completedAt:Date.now(), advance:false};
     state.reward = {before, earned:60};
     save();
     render();
@@ -327,7 +328,9 @@ function calendar() {
     button.setAttribute('aria-pressed', String(id === active));
     const label = dayTitle(workout);
     button.setAttribute('aria-label', dateLabel(date) + ' · ' + label);
-    button.innerHTML = '<strong>' + number + '</strong><span>' + ({heavy:'Heavy', volume:'Volume', easy:'Easy', max:'Max', rest:'Rest'})[workout?.kind ?? 'rest'] + '</span>';
+    const maxText = workout?.kind === 'max' ? maxForDay(workout) : null;
+    if (maxText) button.setAttribute('aria-label', dateLabel(date) + ' · ' + label + ' · ' + maxText.label);
+    button.innerHTML = '<strong>' + number + '</strong><span>' + ({heavy:'Heavy', volume:'Volume', easy:'Easy', max:'Max', rest:'Rest'})[workout?.kind ?? 'rest'] + '</span>' + (maxText ? '<small>' + maxText.short + '</small>' : '');
     button.onclick = () => {
       calendarDay = id;
       grid.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed','false');
@@ -349,7 +352,7 @@ function calendarDetails(date) {
     detail.innerHTML += '<p>No bench workout scheduled.</p>';
     return;
   }
-  const description = session.kind === 'max' ? 'Bench check · 4:30 between attempts' :
+  const description = session.kind === 'max' ? maxForDay(session).label + ' · 4:30 between attempts' :
     session.sets + ' × ' + session.reps + ' bench · ' + format(session.rest) + ' rest' +
     (session.kind === 'easy' ? '' : ' · Upper Body Quest');
   detail.innerHTML += '<p>' + description + (record?.done ? ' · Completed' : '') + '</p><button class="primary" id="open-day">Open workout</button>';
@@ -359,6 +362,35 @@ function calendarDetails(date) {
     open.textContent = 'Opens ' + dateLabel(date);
   }
   open.onclick = () => { if (!isLocked(session)) { selected = day; switchView('train'); } };
+}
+function maxForDay(session) {
+  const result = state.workouts[session.id];
+  if (result?.done) return {short:result.weight + ' lb', label:result.weight + ' lb max logged'};
+  const earlier = sessions.filter(item => item.kind === 'max' && item.id < session.id && state.workouts[item.id]?.done);
+  const best = Math.max(0, ...earlier.map(item => state.workouts[item.id].weight));
+  return best ? {short:best + ' lb', label:'Current best max: ' + best + ' lb'} :
+    {short:'≈115 lb', label:'Starting estimated max: about 115 lb'};
+}
+function recoveryState(now) {
+  const newest = Math.max(0, ...Object.values(state.workouts).filter(w => w.done && Number.isFinite(w.completedAt) && w.completedAt <= now).map(w => w.completedAt));
+  if (!newest) return 1;
+  const next = sessions.find(session => session.id > dateId(new Date(newest)));
+  const duration = Math.min(48 * 60 * 60 * 1000, next ? next.date.getTime() - newest : Infinity);
+  return Math.min(1, Math.max(0, (now - newest) / Math.max(1, duration)));
+}
+function updateRecovery() {
+  const {xp, level, rank} = rankInfo();
+  const recovered = recoveryState(Date.now());
+  const percentage = Math.floor(recovered * 100);
+  const strength = Math.min(1, xp / 1800);
+  $('recovery').style.setProperty('--build', 1 + strength * .18);
+  $('recovery').style.setProperty('--armor', strength);
+  $('recovery-rank').textContent = rank + ' · Level ' + level;
+  $('recovery-percent').textContent = percentage === 100 ? 'Fully healed' : percentage + '% healed';
+  $('recovery-meter').value = percentage;
+  document.querySelectorAll('#recovery .crack').forEach((crack, index) => {
+    crack.style.opacity = String(Math.min(1, Math.max(0, (1 - recovered) * (2 + index) - index * .6)));
+  });
 }
 function progress() {
   const {xp, level, rank} = rankInfo();
@@ -547,6 +579,7 @@ $('main').addEventListener('touchend', event => {
   if (next) switchView(next);
 }, {passive:true});
 setInterval(updateTimer, 250);
+setInterval(() => { if ($('recovery')) updateRecovery(); }, 1000);
 document.addEventListener('visibilitychange', updateTimer);
 window.addEventListener('storage', event => {
   if (event.key === storageKey()) {
