@@ -39,7 +39,8 @@ for (let week = 0; week <= 22; week++) {
 }
 schedule(161, 'Max check', null, 0, 0, 270, 'max');
 
-const blank = () => ({version:1, workouts:{}, calories:null, timer:null});
+const workoutReset = 1;
+const blank = () => ({version:1, workoutReset, workouts:{}, calories:null, timer:null});
 function valid(snapshot) {
   return snapshot?.version === 1 &&
     (snapshot.calories === null || Number.isInteger(snapshot.calories) && snapshot.calories > 0 && snapshot.calories <= 15000) &&
@@ -59,7 +60,12 @@ function valid(snapshot) {
 function load() {
   try {
     const stored = JSON.parse(localStorage.getItem(storageKey()));
-    if (valid(stored)) return stored;
+    if (valid(stored)) {
+      if (stored.workoutReset === workoutReset) return stored;
+      const reset = {...blank(), calories:stored.calories};
+      try { localStorage.setItem(storageKey(), JSON.stringify(reset)); } catch {}
+      return reset;
+    }
   } catch { /* A fresh session can still run. */ }
   return blank();
 }
@@ -75,6 +81,7 @@ let displayedMonth = null;
 let calendarDay = null;
 const planByDay = new Map(sessions.map(session => [session.id, session]));
 const today = () => dateId(new Date());
+const isLocked = session => session.id > today();
 const shortDate = date => new Intl.DateTimeFormat(undefined, {month:'long', year:'numeric'}).format(date);
 function dayTitle(session) {
   return session ? ({heavy:'Heavy bench',volume:'Volume bench',easy:'Easy bench',max:'Max check'})[session.kind] : 'Rest day';
@@ -163,6 +170,13 @@ function training() {
   const record = state.workouts[sessionId];
   $('session-date').textContent = dateLabel(session.date);
   $('session-title').textContent = ['heavy','volume'].includes(session.kind) && (!record || record.plan === 2) ? 'Upper Body Quest' : session.title;
+  if (isLocked(session)) {
+    $('session-plan').textContent = dayTitle(session) + ' · Scheduled';
+    $('session-bar').hidden = true;
+    $('exercise').innerHTML = '<h2>Workout locked</h2><p>Opens ' + dateLabel(session.date) + ' in your local time.</p>';
+    $('dial').parentElement.hidden = true;
+    return;
+  }
   if (session.kind === 'max') maxCheck(session, record);
   else strength(session, record);
   $('timer-skip').onclick = () => {
@@ -201,7 +215,7 @@ function strength(session, record) {
     '';
   $('set-action').innerHTML = '<button id="log-set" class="primary wide">Log set · +10 XP</button>';
   $('log-set').onclick = () => {
-    if (remaining() > 0 || state.reward) return;
+    if (isLocked(session) || remaining() > 0 || state.reward) return;
     const before = rankInfo().xp;
     const done = count + 1 === list.length;
     state.workouts[session.id] = {weight, count:count + 1, done, plan:upgraded ? 2 : 1,
@@ -218,17 +232,18 @@ function maxCheck(session, record) {
   $('session-bar').value = record?.done ? 1 : 0;
   const first = session.id === '2027-01-25';
   $('exercise').innerHTML = '<h2>' + (record?.done ? record.weight + ' lb logged · +60 XP' : 'Test your bench') + '</h2><p>' +
-    (first ? 'Warm up with 30 × 10, 50 × 5, 80 × 3, and 100 × 1 if the earlier sets feel easy. Try 110 lb only if the 100 lb single feels controlled. At home, 110 lb is your heaviest available load. Track clean reps at 110 lb to gauge progress until you have more plates.' :
+    (first ? 'Warm up with 30 × 10, 50 × 5, 80 × 3, and 100 × 1 if the earlier sets feel easy. Build up to your heaviest clean single. Your current home equipment can load up to 110 lb.' :
       'Warm up in steps. Pick an opener you can lift cleanly based on your recent workouts. Increase only while reps stay clean. At home, 110 lb is the most you can load with your current plates.') +
-    '</p><p>Use a spotter or properly set rack safeties. If recent sets have been a grind, move the test back. Log your clean reps at 110 lb when you reach it.</p>' +
-    (record?.done ? (record.reps ? '<p>' + record.reps + ' clean reps at 110 lb.</p>' : '') :
-      '<form id="max-form"><label>Clean reps at 110 lb<input name="reps" type="number" min="1" max="30" inputmode="numeric" required></label><button class="primary">Log 110 lb check</button></form>');
+    '</p><p>Use a spotter or properly set rack safeties. If recent sets have been a grind, move the test back. Log the actual weight of your heaviest clean single.</p>' +
+    (record?.done ? '' :
+      '<form id="max-form"><label>Actual one-rep max (lb)<input name="max" type="number" min="1" max="1500" step="any" inputmode="decimal" required></label><button class="primary">Save max · +60 XP</button></form>');
+  if (record?.done) return;
   const attempt = document.createElement('button');
   attempt.id = 'attempt';
   attempt.className = 'primary wide';
   attempt.textContent = 'Start attempt rest';
   attempt.onclick = () => {
-    if (remaining() > 0) return;
+    if (isLocked(session) || remaining() > 0) return;
     startRest(session.rest);
     save();
     updateTimer();
@@ -237,10 +252,11 @@ function maxCheck(session, record) {
   if (!$('max-form')) return;
   $('max-form').onsubmit = event => {
     event.preventDefault();
-    if (remaining() > 0 || state.reward) return;
+    if (isLocked(session) || remaining() > 0 || state.reward) return;
     const before = rankInfo().xp;
-    const reps = Number(new FormData(event.target).get('reps'));
-    state.workouts[session.id] = {weight:110, reps, count:1, done:true, advance:false};
+    const weight = Number(new FormData(event.target).get('max'));
+    if (!Number.isFinite(weight) || weight < 1 || weight > 1500) return;
+    state.workouts[session.id] = {weight, count:1, done:true, advance:false};
     state.reward = {before, earned:60};
     save();
     render();
@@ -337,7 +353,12 @@ function calendarDetails(date) {
     session.sets + ' × ' + session.reps + ' bench · ' + format(session.rest) + ' rest' +
     (session.kind === 'easy' ? '' : ' · Upper Body Quest');
   detail.innerHTML += '<p>' + description + (record?.done ? ' · Completed' : '') + '</p><button class="primary" id="open-day">Open workout</button>';
-  $('open-day').onclick = () => { selected = day; switchView('train'); };
+  const open = $('open-day');
+  if (isLocked(session)) {
+    open.disabled = true;
+    open.textContent = 'Opens ' + dateLabel(date);
+  }
+  open.onclick = () => { if (!isLocked(session)) { selected = day; switchView('train'); } };
 }
 function progress() {
   const {xp, level, rank} = rankInfo();
@@ -372,7 +393,7 @@ function progress() {
       const imported = JSON.parse(await file.text());
       if (!valid(imported)) throw new Error('Invalid backup');
       if (!confirm('Replace progress on this device with this backup?')) { event.target.value = ''; return; }
-      state = {...imported, timer:null};
+      state = {...imported, workoutReset, timer:null};
       notice = 'Progress restored.';
       save();
     } catch { notice = 'That file is not a Bench Quest backup.'; }
