@@ -70,7 +70,15 @@ if (state.timer && !state.timer.end) {
   save();
 }
 let view = 'train';
-let selected = sessions.find(s => s.id >= dateId(new Date()) && !state.workouts[s.id]?.done)?.id ?? sessions.at(-1).id;
+let selected = null;
+let displayedMonth = null;
+let calendarDay = null;
+const planByDay = new Map(sessions.map(session => [session.id, session]));
+const today = () => dateId(new Date());
+const shortDate = date => new Intl.DateTimeFormat(undefined, {month:'long', year:'numeric'}).format(date);
+function dayTitle(session) {
+  return session ? ({heavy:'Heavy bench',volume:'Volume bench',easy:'Easy bench',max:'Max check'})[session.kind] : 'Rest day';
+}
 
 const $ = id => document.getElementById(id);
 
@@ -134,8 +142,25 @@ function startRest(seconds) {
   state.timer = {end:Date.now() + seconds * 1000, remaining:0, duration:seconds};
 }
 function training() {
-  const session = sessions.find(s => s.id === selected);
-  const record = state.workouts[selected];
+  const session = planByDay.get(selected ?? today());
+  if (!session) {
+    $('session-date').textContent = dateLabel(new Date());
+    $('session-title').textContent = 'Rest day';
+    $('session-plan').textContent = 'No bench workout scheduled today.';
+    $('session-bar').hidden = true;
+    const next = sessions.find(item => item.id > today());
+    $('exercise').innerHTML = next
+      ? '<h2>Next workout</h2><p>' + dateLabel(next.date) + ' · ' + dayTitle(next) + '</p><button id="view-next">View workout</button>'
+      : '<h2>Training calendar</h2><p>Open your calendar to review previous sessions.</p><button id="view-next">Open calendar</button>';
+    $('view-next').onclick = () => {
+      if (next) { selected = next.id; switchView('train'); }
+      else switchView('calendar');
+    };
+    $('dial').parentElement.hidden = true;
+    return;
+  }
+  const sessionId = session.id;
+  const record = state.workouts[sessionId];
   $('session-date').textContent = dateLabel(session.date);
   $('session-title').textContent = ['heavy','volume'].includes(session.kind) && (!record || record.plan === 2) ? 'Upper Body Quest' : session.title;
   if (session.kind === 'max') maxCheck(session, record);
@@ -179,7 +204,7 @@ function strength(session, record) {
     if (remaining() > 0 || state.reward) return;
     const before = rankInfo().xp;
     const done = count + 1 === list.length;
-    state.workouts[selected] = {weight, count:count + 1, done, plan:upgraded ? 2 : 1,
+    state.workouts[session.id] = {weight, count:count + 1, done, plan:upgraded ? 2 : 1,
       advance:$('advance')?.checked ?? record?.advance ?? false};
     if (!done) startRest(step.rest);
     else state.timer = null;
@@ -215,7 +240,7 @@ function maxCheck(session, record) {
     if (remaining() > 0 || state.reward) return;
     const before = rankInfo().xp;
     const reps = Number(new FormData(event.target).get('reps'));
-    state.workouts[selected] = {weight:110, reps, count:1, done:true, advance:false};
+    state.workouts[session.id] = {weight:110, reps, count:1, done:true, advance:false};
     state.reward = {before, earned:60};
     save();
     render();
@@ -250,34 +275,69 @@ function updateTimer() {
   $('timer-skip').hidden = !seconds;
 }
 function calendar() {
-  let month = '';
-  let group;
-  for (const session of sessions) {
-    const label = session.date.toLocaleDateString(undefined, {month:'long', year:'numeric'});
-    if (month !== label) {
-      month = label;
-      group = document.createElement('section');
-      group.className = 'card week';
-      const heading = document.createElement('h2');
-      heading.textContent = month;
-      group.append(heading);
-      $('dates').append(group);
-    }
-    const row = document.createElement('div');
-    row.className = 'row';
-    const title = document.createElement('div');
-    const record = state.workouts[session.id];
-    title.textContent = dateLabel(session.date) + ' · ' + session.title;
-    const detail = document.createElement('span');
-    detail.textContent = record?.done ? 'Completed' : record?.count ? 'In progress' : session.kind === 'max' ? '4:30 between attempts' : session.sets + ' × ' + session.reps + ' · ' + format(session.rest) + ' rest';
-    title.append(document.createElement('br'), detail);
-    const button = document.createElement('button');
-    button.textContent = 'Open';
-    button.setAttribute('aria-label', 'Open ' + session.title + ' on ' + dateLabel(session.date));
-    button.onclick = () => { selected = session.id; switchView('train'); };
-    row.append(title, button);
-    group.append(row);
+  if (!displayedMonth) {
+    const now = new Date();
+    displayedMonth = new Date(now.getFullYear(), now.getMonth(), 1);
   }
+  const year = displayedMonth.getFullYear();
+  const month = displayedMonth.getMonth();
+  const days = new Date(year, month + 1, 0).getDate();
+  const grid = $('calendar-grid');
+  const active = calendarDay ?? today();
+  $('month-label').textContent = shortDate(displayedMonth);
+  const moveMonth = direction => {
+    displayedMonth = new Date(year, month + direction, 1);
+    calendarDay = dateId(displayedMonth);
+    calendar();
+  };
+  $('prior-month').onclick = () => moveMonth(-1);
+  $('next-month').onclick = () => moveMonth(1);
+  $('calendar-today').onclick = () => { displayedMonth = null; calendarDay = null; calendar(); };
+  grid.replaceChildren();
+  for (const label of ['Sun','Mon','Tue','Wed','Thu','Fri','Sat']) {
+    const heading = document.createElement('span');
+    heading.className = 'weekday';
+    heading.textContent = label;
+    grid.append(heading);
+  }
+  for (let blank = 0; blank < displayedMonth.getDay(); blank++) grid.append(document.createElement('span'));
+  for (let number = 1; number <= days; number++) {
+    const date = new Date(year, month, number);
+    const id = dateId(date);
+    const workout = planByDay.get(id);
+    const button = document.createElement('button');
+    button.className = 'calendar-day ' + (workout?.kind ?? 'rest');
+    if (id === today()) button.setAttribute('aria-current','date');
+    button.setAttribute('aria-pressed', String(id === active));
+    const label = dayTitle(workout);
+    button.setAttribute('aria-label', dateLabel(date) + ' · ' + label);
+    button.innerHTML = '<strong>' + number + '</strong><span>' + ({heavy:'Heavy', volume:'Volume', easy:'Easy', max:'Max', rest:'Rest'})[workout?.kind ?? 'rest'] + '</span>';
+    button.onclick = () => {
+      calendarDay = id;
+      grid.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed','false');
+      button.setAttribute('aria-pressed','true');
+      calendarDetails(date);
+    };
+    grid.append(button);
+  }
+  const [y,m,d] = active.split('-').map(Number);
+  calendarDetails(new Date(y,m-1,d));
+}
+function calendarDetails(date) {
+  const day = dateId(date);
+  const session = planByDay.get(day);
+  const record = state.workouts[day];
+  const detail = $('calendar-detail');
+  detail.innerHTML = '<div class="eyebrow">' + dateLabel(date) + '</div><h2>' + dayTitle(session) + '</h2>';
+  if (!session) {
+    detail.innerHTML += '<p>No bench workout scheduled.</p>';
+    return;
+  }
+  const description = session.kind === 'max' ? 'Bench check · 4:30 between attempts' :
+    session.sets + ' × ' + session.reps + ' bench · ' + format(session.rest) + ' rest' +
+    (session.kind === 'easy' ? '' : ' · Upper Body Quest');
+  detail.innerHTML += '<p>' + description + (record?.done ? ' · Completed' : '') + '</p><button class="primary" id="open-day">Open workout</button>';
+  $('open-day').onclick = () => { selected = day; switchView('train'); };
 }
 function progress() {
   const {xp, level, rank} = rankInfo();
@@ -438,7 +498,10 @@ function switchView(destination) {
 }
 document.querySelector('nav').onclick = event => {
   const button = event.target.closest('[data-view]');
-  if (button) switchView(button.dataset.view);
+  if (button) {
+    if (button.dataset.view === 'train') selected = null;
+    switchView(button.dataset.view);
+  }
 };
 document.querySelector('[data-settings]').onclick = () => switchView('settings');
 let swipeStart;
@@ -470,6 +533,14 @@ window.addEventListener('storage', event => {
     render();
   }
 });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.warn);
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('./sw.js', {updateViaCache:'none'}).then(registration => {
+    const refresh = () => registration.update().catch(() => {});
+    window.addEventListener('pageshow', refresh);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) refresh();
+    });
+  }).catch(console.warn);
+}
 render();
 
