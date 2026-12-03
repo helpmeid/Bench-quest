@@ -557,27 +557,116 @@ document.querySelector('nav').onclick = event => {
   }
 };
 document.querySelector('[data-settings]').onclick = () => switchView('settings');
-let swipeStart;
-$('main').addEventListener('touchstart', event => {
-  swipeStart = null;
-  if (event.touches.length !== 1 || event.target.closest('button,input,label,select,a')) return;
-  const touch = event.touches[0];
-  if (touch.clientX < 24 || touch.clientX > innerWidth - 24) return;
-  swipeStart = {x:touch.clientX, y:touch.clientY};
-}, {passive:true});
-$('main').addEventListener('touchcancel', () => { swipeStart = null; });
-$('main').addEventListener('touchend', event => {
-  if (!swipeStart) return;
-  const touch = event.changedTouches[0];
-  const dx = touch.clientX - swipeStart.x;
-  const dy = touch.clientY - swipeStart.y;
-  swipeStart = null;
-  if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-  const index = tabs.indexOf(view);
-  if (index < 0) return;
-  const next = tabs[index + (dx < 0 ? 1 : -1)];
-  if (next) switchView(next);
-}, {passive:true});
+const swipeStage = $('swipe-stage');
+const swipePage = $('main');
+const swipePreview = $('swipe-preview');
+let gesture = null;
+let settling = false;
+let suppressTapUntil = 0;
+function shouldSwipe(distance, width, velocity) {
+  return Math.abs(distance) >= width * .26 ||
+    (Math.abs(distance) >= 32 && Math.abs(velocity) >= .45 && Math.sign(distance) === Math.sign(velocity));
+}
+function previewTab(tab) {
+  const {xp, level, rank} = rankInfo();
+  const todaySession = planByDay.get(today());
+  const labels = {
+    train:['Workout', dayTitle(todaySession), 'Today · ' + dateLabel(new Date())],
+    calendar:['Calendar', shortDate(displayedMonth ?? new Date()), 'Workout and rest days'],
+    progress:['Your progress', rank + ' · Level ' + level, xp + ' XP'],
+    updates:['Updates', 'Version 2.6.0', 'Swipe navigation']
+  };
+  const [title, headline, detail] = labels[tab];
+  swipePreview.innerHTML = '<h1>' + title + '</h1><section class="hero"><h2>' + headline + '</h2><p>' + detail + '</p></section>';
+}
+function moveSwipe(offset) {
+  const g = gesture;
+  swipePage.style.transform = 'translateX(' + offset + 'px)';
+  swipePreview.style.transform = 'translateX(' + (offset + (g.direction || 1) * g.width) + 'px)';
+}
+function resetSwipe() {
+  gesture = null;
+  settling = false;
+  swipeStage.classList.remove('dragging','settling');
+  swipePage.style.transform = '';
+  swipePreview.style.transform = '';
+  swipePreview.hidden = true;
+  swipePreview.style.removeProperty('--preview-top');
+}
+function finishSwipe(commit) {
+  const g = gesture;
+  if (!g?.horizontal) { resetSwipe(); return; }
+  settling = true;
+  suppressTapUntil = performance.now() + 350;
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const complete = () => {
+    const next = commit && g.origin === view ? g.next : null;
+    resetSwipe();
+    if (next) {
+      if (next === 'train') selected = null;
+      switchView(next);
+    }
+  };
+  if (reduced) { complete(); return; }
+  swipeStage.classList.add('settling');
+  requestAnimationFrame(() => {
+    if (gesture !== g) return;
+    moveSwipe(commit ? -g.direction * g.width : 0);
+    setTimeout(() => { if (gesture === g) complete(); }, 220);
+  });
+}
+swipeStage.addEventListener('pointerdown', event => {
+  if (!event.isPrimary) {
+    if (gesture && !settling) finishSwipe(false);
+    return;
+  }
+  if (event.pointerType !== 'touch' || settling || !preferences.profile || $('reward').open || !tabs.includes(view)) return;
+  if (event.target.closest('input,textarea,select,label,a') || event.clientX < 20 || event.clientX > innerWidth - 20) return;
+  gesture = {origin:view, id:event.pointerId, x:event.clientX, y:event.clientY, width:swipeStage.clientWidth,
+    lastX:event.clientX, lastAt:performance.now(), velocity:0, offset:0};
+});
+swipeStage.addEventListener('pointermove', event => {
+  const g = gesture;
+  if (!g || g.id !== event.pointerId || settling) return;
+  const dx = event.clientX - g.x;
+  const dy = event.clientY - g.y;
+  if (!g.horizontal) {
+    if (Math.hypot(dx, dy) < 10) return;
+    if (Math.abs(dx) < Math.abs(dy) * 1.2) { resetSwipe(); return; }
+    g.horizontal = true;
+    swipeStage.setPointerCapture(event.pointerId);
+    swipeStage.classList.add('dragging');
+    swipePreview.style.setProperty('--preview-top', Math.max(0, -swipeStage.getBoundingClientRect().top) + 'px');
+  }
+  const direction = dx < 0 ? 1 : -1;
+  if (direction !== g.direction) {
+    g.direction = direction;
+    g.next = tabs[tabs.indexOf(g.origin) + direction];
+    swipePreview.hidden = !g.next;
+    if (g.next) previewTab(g.next);
+  }
+  const now = performance.now();
+  g.velocity = (event.clientX - g.lastX) / Math.max(1, now - g.lastAt);
+  g.lastX = event.clientX;
+  g.lastAt = now;
+  g.offset = g.next ? Math.max(-g.width, Math.min(dx, g.width)) : dx * .18;
+  moveSwipe(g.offset);
+});
+swipeStage.addEventListener('pointerup', event => {
+  const g = gesture;
+  if (!g || g.id !== event.pointerId || settling) return;
+  const velocity = performance.now() - g.lastAt < 90 ? g.velocity : 0;
+  finishSwipe(Boolean(g.next && shouldSwipe(g.offset, g.width, velocity)));
+});
+swipeStage.addEventListener('pointercancel', event => {
+  if (gesture?.id === event.pointerId && !settling) finishSwipe(false);
+});
+swipeStage.addEventListener('click', event => {
+  if (performance.now() < suppressTapUntil) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}, true);
 setInterval(updateTimer, 250);
 setInterval(() => { if ($('recovery')) updateRecovery(); }, 1000);
 document.addEventListener('visibilitychange', updateTimer);
@@ -597,4 +686,5 @@ if ('serviceWorker' in navigator) {
   }).catch(console.warn);
 }
 render();
+
 
