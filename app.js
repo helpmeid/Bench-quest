@@ -574,7 +574,7 @@ function previewTab(tab) {
     train:['Workout', dayTitle(todaySession), 'Today · ' + dateLabel(new Date())],
     calendar:['Calendar', shortDate(displayedMonth ?? new Date()), 'Workout and rest days'],
     progress:['Your progress', rank + ' · Level ' + level, xp + ' XP'],
-    updates:['Updates', 'Version 2.6.0', 'Swipe navigation']
+    updates:['Updates', 'Version 2.6.1', 'Recovery character redesign']
   };
   const [title, headline, detail] = labels[tab];
   swipePreview.innerHTML = '<h1>' + title + '</h1><section class="hero"><h2>' + headline + '</h2><p>' + detail + '</p></section>';

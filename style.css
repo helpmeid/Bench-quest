@@ -40,3 +40,12 @@ header{background:linear-gradient(120deg,#171e26,#0c1014);box-shadow:0 8px 22px 
 main>h1{margin:7px 0 18px}.card,.hero{box-shadow:inset 0 1px #ffffff12,0 8px 20px #0003}.card h2{letter-spacing:-.025em}.calendar-day[aria-pressed=true]{background:var(--soft)}
 @media(max-width:360px){nav button span{font-size:.64rem}.brand{font-size:.87rem}}
 #swipe-preview{padding-top:calc(14px + var(--preview-top,0px))}
+
+.recovery{grid-template-columns:1fr minmax(112px,44%);background:radial-gradient(ellipse at 79% 52%,var(--soft),transparent 67%),linear-gradient(145deg,#172029,#0d1217)}
+.fighter{max-height:184px;filter:drop-shadow(0 6px 5px #0008);display:block}
+.fighter .stone{fill:url(#fighter-stone);stroke:#96aabb;stroke-width:1.45;stroke-linejoin:round}
+.fighter .facet{fill:url(#fighter-shadow);stroke:#899dab;stroke-width:.65;stroke-linejoin:round}
+.fighter .muscles{transform-origin:100px 90px}.fighter .detail{stroke:#263746;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.fighter .fighter-shorts{fill:#192530;stroke:#667988;stroke-width:1.4}.fighter .fighter-floor{fill:#000;opacity:.5}
+.fighter .crack{stroke-width:2.7;stroke-linejoin:round;stroke-linecap:round;filter:drop-shadow(0 0 3px var(--lime))}
+.fighter .visor{filter:drop-shadow(0 0 3px var(--lime))}
