@@ -49,3 +49,6 @@ main>h1{margin:7px 0 18px}.card,.hero{box-shadow:inset 0 1px #ffffff12,0 8px 20p
 .fighter .fighter-shorts{fill:#192530;stroke:#667988;stroke-width:1.4}.fighter .fighter-floor{fill:#000;opacity:.5}
 .fighter .crack{stroke-width:2.7;stroke-linejoin:round;stroke-linecap:round;filter:drop-shadow(0 0 3px var(--lime))}
 .fighter .visor{filter:drop-shadow(0 0 3px var(--lime))}
+
+#swipe-preview{overflow:clip;background:linear-gradient(180deg,#0c1014,#080b0e 280px)}
+#swipe-preview>h1{margin:7px 0 18px}

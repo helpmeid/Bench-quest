@@ -87,7 +87,12 @@ function dayTitle(session) {
   return session ? ({heavy:'Heavy bench',volume:'Volume bench',easy:'Easy bench',max:'Max check'})[session.kind] : 'Rest day';
 }
 
-const $ = id => document.getElementById(id);
+let previewRoot = null;
+const $ = id => {
+  if (previewRoot) return previewRoot.querySelector('#' + id);
+  const node = document.getElementById(id);
+  return node?.closest?.('#swipe-preview') && id !== 'swipe-preview' ? null : node;
+};
 
 function save() {
   try { localStorage.setItem(storageKey(), JSON.stringify(state)); }
@@ -112,16 +117,11 @@ function render() {
   }
   const {rank, level} = rankInfo();
   $('rank').textContent = rank + ' · Lv ' + level;
-  $('main').replaceChildren($(view).content.cloneNode(true));
+  renderTab(view, $('main'));
   document.querySelectorAll('nav button').forEach(button => {
     button.toggleAttribute('aria-current', button.dataset.view === view);
     if (button.dataset.view === view) button.setAttribute('aria-current', 'page');
   });
-  if (view === 'train') training();
-  if (view === 'calendar') calendar();
-  if (view === 'progress') progress();
-  if ($('recovery')) updateRecovery();
-  if (view === 'settings') settings();
   if (state.reward && !$('reward').open) openReward();
   if (notice) {
     const status = document.createElement('p');
@@ -130,6 +130,13 @@ function render() {
     status.textContent = notice;
     $('main').prepend(status);
   }
+}
+function renderTab(tab, container) {
+  container.replaceChildren(document.getElementById(tab).content.cloneNode(true));
+  if (tab === 'train') { training(); updateRecovery(); }
+  if (tab === 'calendar') calendar();
+  if (tab === 'progress') progress();
+  if (tab === 'settings') settings();
 }
 function steps(session, weight, upgraded) {
   const bench = {name:'Barbell bench press', load:weight + ' lb', reps:session.reps, total:session.sets, rest:session.rest};
@@ -150,7 +157,7 @@ function startRest(seconds) {
   state.timer = {end:Date.now() + seconds * 1000, remaining:0, duration:seconds};
 }
 function training() {
-  const session = planByDay.get(selected ?? today());
+  const session = planByDay.get((previewRoot ? null : selected) ?? today());
   if (!session) {
     $('session-date').textContent = dateLabel(new Date());
     $('session-title').textContent = 'Rest day';
@@ -276,7 +283,7 @@ function updateTimer() {
   const timer = state.timer;
   const running = timer?.end && seconds > 0;
   const finished = timer?.end && !seconds;
-  if (finished && signaled !== timer.end) {
+  if (!previewRoot && finished && signaled !== timer.end) {
     signaled = timer.end;
     if (preferences.vibration) navigator.vibrate?.([150, 80, 150]);
   }
@@ -388,7 +395,7 @@ function updateRecovery() {
   $('recovery-rank').textContent = rank + ' · Level ' + level;
   $('recovery-percent').textContent = percentage === 100 ? 'Fully healed' : percentage + '% healed';
   $('recovery-meter').value = percentage;
-  document.querySelectorAll('#recovery .crack').forEach((crack, index) => {
+  $('recovery').querySelectorAll('.crack').forEach((crack, index) => {
     crack.style.opacity = String(Math.min(1, Math.max(0, (1 - recovered) * (2 + index) - index * .6)));
   });
 }
@@ -568,16 +575,12 @@ function shouldSwipe(distance, width, velocity) {
     (Math.abs(distance) >= 32 && Math.abs(velocity) >= .45 && Math.sign(distance) === Math.sign(velocity));
 }
 function previewTab(tab) {
-  const {xp, level, rank} = rankInfo();
-  const todaySession = planByDay.get(today());
-  const labels = {
-    train:['Workout', dayTitle(todaySession), 'Today · ' + dateLabel(new Date())],
-    calendar:['Calendar', shortDate(displayedMonth ?? new Date()), 'Workout and rest days'],
-    progress:['Your progress', rank + ' · Level ' + level, xp + ' XP'],
-    updates:['Updates', 'Version 2.6.1', 'Recovery character redesign']
-  };
-  const [title, headline, detail] = labels[tab];
-  swipePreview.innerHTML = '<h1>' + title + '</h1><section class="hero"><h2>' + headline + '</h2><p>' + detail + '</p></section>';
+  previewRoot = swipePreview;
+  try {
+    renderTab(tab, swipePreview);
+  } finally {
+    previewRoot = null;
+  }
 }
 function moveSwipe(offset) {
   const g = gesture;
@@ -591,6 +594,7 @@ function resetSwipe() {
   swipePage.style.transform = '';
   swipePreview.style.transform = '';
   swipePreview.hidden = true;
+  swipePreview.replaceChildren();
   swipePreview.style.removeProperty('--preview-top');
 }
 function finishSwipe(commit) {
