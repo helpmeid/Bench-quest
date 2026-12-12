@@ -12,7 +12,7 @@ function savePreferences() {
 }
 const storageKey = () => preferences.profile ? key + ':' + preferences.profile.toLowerCase() : key;
 function accessoryCount(session, record) {
-  return session.kind === 'easy' ? 0 : record?.plan === 2 ? 12 : 5;
+  return session.kind === 'easy' ? 0 : record?.plan === 3 ? 16 : record?.plan === 2 ? 12 : 5;
 }
 const platesByLoad = {30:[],40:[5],50:[10],60:[10,5],80:[25],90:[25,5],100:[25,10],110:[25,10,5]};
 const homeLoads = Object.keys(platesByLoad).map(Number);
@@ -43,6 +43,7 @@ const workoutReset = 1;
 const blank = () => ({version:1, workoutReset, workouts:{}, calories:null, timer:null});
 function valid(snapshot) {
   return snapshot?.version === 1 &&
+    (snapshot.trainingMax === undefined || Number.isFinite(snapshot.trainingMax) && snapshot.trainingMax >= 1 && snapshot.trainingMax <= 1500) &&
     (snapshot.calories === null || Number.isInteger(snapshot.calories) && snapshot.calories > 0 && snapshot.calories <= 15000) &&
     snapshot.workouts && typeof snapshot.workouts === 'object' && !Array.isArray(snapshot.workouts) &&
     Object.entries(snapshot.workouts).every(([id, record]) => {
@@ -138,13 +139,17 @@ function renderTab(tab, container) {
   if (tab === 'progress') progress();
   if (tab === 'settings') settings();
 }
-function steps(session, weight, upgraded) {
+function steps(session, weight, upgraded, bodyweight) {
   const bench = {name:'Barbell bench press', load:weight + ' lb', reps:session.reps, total:session.sets, rest:session.rest};
   return [
     ...Array(session.sets).fill(bench),
     ...(session.kind === 'easy' ? [] : [
       ...Array(3).fill({name:'Barbell rows', load:'Start with the 30 lb bar', reps:'8–12', total:3, rest:90}),
       ...Array(2).fill({name:'Close-grip push-ups', load:'Bodyweight · use the bench if needed', reps:'10–15', total:2, rest:90}),
+      ...(bodyweight ? [
+        ...Array(2).fill({name:'Push-ups', load:'Bodyweight · incline if needed', reps:'6–12', total:2, rest:90}),
+        ...Array(2).fill({name:'Plank', load:'Bodyweight', reps:'20–40 seconds', total:2, rest:60})
+      ] : []),
       ...(upgraded ? [
         ...Array(2).fill({name:'Standing barbell overhead press', load:'30 lb if controlled · otherwise incline push-ups', reps:'8–12', total:2, rest:120}),
         ...Array(2).fill({name:'Pull-ups', load:'Bodyweight · use foot assistance if needed', reps:'3–8', total:2, rest:75}),
@@ -156,8 +161,18 @@ function steps(session, weight, upgraded) {
 function startRest(seconds) {
   state.timer = {end:Date.now() + seconds * 1000, remaining:0, duration:seconds};
 }
+function currentMax() {
+  const last = sessions.filter(s => s.kind === 'max' && state.workouts[s.id]?.done).at(-1);
+  return state.trainingMax ?? (last ? state.workouts[last.id].weight : 115);
+}
 function training() {
   const session = planByDay.get((previewRoot ? null : selected) ?? today());
+  const missed = sessions.filter(s => s.id < today() && !state.workouts[s.id]?.done);
+  const panel = document.createElement('section'); panel.className = 'card';
+  panel.innerHTML = '<h2>Workout selection</h2><button id="today-workout">Today</button><p>Missed workouts: '+missed.length+'</p>';
+  for (const m of missed) { const b = document.createElement('button'); b.textContent = dateLabel(m.date)+' · '+m.title; b.onclick = () => { selected=m.id; switchView('train'); }; panel.append(b); }
+  $('session-date').closest('section').after(panel);
+  panel.querySelector('#today-workout').onclick = () => { selected=null; switchView('train'); };
   if (!session) {
     $('session-date').textContent = dateLabel(new Date());
     $('session-title').textContent = 'Rest day';
@@ -200,10 +215,12 @@ function strength(session, record) {
   const priorLoad = prior && (homeLoads.filter(load => load <= prior.weight).at(-1) ?? homeLoads[0]);
   const nextLoad = homeLoads.find(load => load > priorLoad && load - priorLoad <= 10);
   const lockedLoad = prior && session.kind !== 'easy' ? (prior.advance && nextLoad ? nextLoad : priorLoad) : session.weight;
-  const weight = record?.done ? record.weight : homeLoads.filter(load => load <= (record?.weight ?? lockedLoad)).at(-1) ?? homeLoads[0];
+  const target = currentMax() * ({heavy:.8,volume:.7,easy:.55}[session.kind]);
+  const weight = record?.weight ?? (homeLoads.filter(load => load <= target).at(-1) ?? homeLoads[0]);
   const count = record?.count ?? 0;
-  const upgraded = !record || record.plan === 2;
-  const list = steps(session, weight, upgraded);
+  const upgraded = !record || record.plan >= 2;
+  const bodyweight = !record || record.plan === 3;
+  const list = steps(session, weight, upgraded, bodyweight);
   const step = list[count];
   $('session-plan').textContent = weight + ' lb · ' + session.sets + ' × ' + session.reps + ' bench · ' + format(session.rest) + ' rest';
   $('session-bar').max = list.length;
@@ -216,17 +233,17 @@ function strength(session, record) {
   const setup = count < session.sets && plates ? '<p>' + (plates.length ? plates.join(' + ') + ' lb per side' : 'Empty 30 lb bar') + '</p>' : '';
   const set = list.slice(0, count + 1).filter(item => item === step).length;
   $('exercise').innerHTML = '<div class="eyebrow">SET ' + set + ' OF ' + step.total + '</div><h2>' + step.name +
-    '</h2><div class="load">' + step.load + '</div><p>' + step.reps + ' reps · Rest ' + format(step.rest) + ' after this set</p>' +
+    '</h2><div class="load">' + step.load + '</div><p>' + step.reps + (step.name === 'Plank' ? ' · Rest ' : ' reps · Rest ') + format(step.rest) + ' after this set</p>' +
     setup +
     (count === 0 ? '<p>Warm up with the empty 30 lb bar, then use a lighter load than your work sets. Home barbell loads: 30, 40, 50, 60, 80, 90, 100, or 110 lb.</p>' : '') +
     (count === session.sets - 1 && session.kind !== 'easy' ? '<label class="inline"><input id="advance" type="checkbox" style="width:22px;min-height:22px;margin:0"> All bench reps clean, with 2 reps left on the final set</label><br>' : '') +
     '';
   $('set-action').innerHTML = '<button id="log-set" class="primary wide">Log set · +10 XP</button>';
   $('log-set').onclick = () => {
-    if (isLocked(session) || remaining() > 0 || state.reward) return;
+    if (isLocked(session) || remaining() > 0 || state.reward || (state.workouts[session.id]?.count ?? 0) !== count) return;
     const before = rankInfo().xp;
     const done = count + 1 === list.length;
-    state.workouts[session.id] = {weight, count:count + 1, done, completedAt:done ? Date.now() : null, plan:upgraded ? 2 : 1,
+    state.workouts[session.id] = {weight, count:count + 1, done, completedAt:done ? Date.now() : null, plan:bodyweight ? 3 : upgraded ? 2 : 1,
       advance:$('advance')?.checked ?? record?.advance ?? false};
     if (!done) startRest(step.rest);
     else state.timer = null;
@@ -264,6 +281,7 @@ function maxCheck(session, record) {
     const before = rankInfo().xp;
     const weight = Number(new FormData(event.target).get('max'));
     if (!Number.isFinite(weight) || weight < 1 || weight > 1500) return;
+    state.trainingMax = weight;
     state.workouts[session.id] = {weight, count:1, done:true, completedAt:Date.now(), advance:false};
     state.reward = {before, earned:60};
     save();
@@ -362,16 +380,18 @@ function calendarDetails(date) {
   const description = session.kind === 'max' ? maxForDay(session).label + ' · 4:30 between attempts' :
     session.sets + ' × ' + session.reps + ' bench · ' + format(session.rest) + ' rest' +
     (session.kind === 'easy' ? '' : ' · Upper Body Quest');
-  detail.innerHTML += '<p>' + description + (record?.done ? ' · Completed' : '') + '</p><button class="primary" id="open-day">Open workout</button>';
+  detail.innerHTML += '<p>' + description + (record?.done ? (dateId(new Date(record.completedAt || date)) > day ? ' · Completed late' : ' · Completed') : day < today() ? ' · Missed' : '') + '</p><button class="primary" id="open-day">Open workout</button>';
   const open = $('open-day');
   if (isLocked(session)) {
     open.disabled = true;
     open.textContent = 'Opens ' + dateLabel(date);
   }
+  if (day < today() && !record?.done) open.textContent = 'Complete missed workout';
   open.onclick = () => { if (!isLocked(session)) { selected = day; switchView('train'); } };
 }
 function maxForDay(session) {
   const result = state.workouts[session.id];
+  if (!result?.done && state.trainingMax) return {short:state.trainingMax+' lb',label:'Current training max: '+state.trainingMax+' lb'};
   if (result?.done) return {short:result.weight + ' lb', label:result.weight + ' lb max logged'};
   const earlier = sessions.filter(item => item.kind === 'max' && item.id < session.id && state.workouts[item.id]?.done);
   const best = Math.max(0, ...earlier.map(item => state.workouts[item.id].weight));
@@ -440,6 +460,10 @@ function progress() {
   };
 }
 function settings() {
+  const maxPanel = document.createElement('section'); maxPanel.className='card';
+  maxPanel.innerHTML='<h2>Training max</h2><form><label>Current bench one-rep max (lb)<input name="max" type="number" min="30" max="1500" step="any" required></label><button class="primary">Save max</button></form><p>New workouts use 80% for heavy, 70% for volume and 55% for easy days, rounded down to available home plates. Started workouts keep their weight.</p>';
+  $('themes').closest('section').after(maxPanel);
+  const form=maxPanel.querySelector('form'); form.elements.max.value=currentMax(); form.onsubmit=e=>{e.preventDefault(); const n=Number(form.elements.max.value); if(!Number.isFinite(n)||n<30||n>1500)return; state.trainingMax=n; save(); render();};
   for (const [value, label] of Object.entries(themes)) {
     const button = document.createElement('button');
     button.dataset.color = value;
